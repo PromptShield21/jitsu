@@ -1,0 +1,57 @@
+name: Happylogik pinned Jitsu images
+
+on:
+  push:
+    branches: [happylogik/website-tag-staging-images-001]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'PromptShield21/jitsu'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: ingest
+            context: bulker
+          - service: rotor
+            context: .
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b5161aa196edd5247f303d20331fa7ccf6b12c0a
+          persist-credentials: false
+      - name: Build pinned source
+        shell: bash
+        env:
+          SOURCE_SHA: b5161aa196edd5247f303d20331fa7ccf6b12c0a
+          SERVICE: ${{ matrix.service }}
+          BUILD_CONTEXT: ${{ matrix.context }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          build_time="$(git show -s --format=%cI HEAD)"
+          image="happylogik-jitsu-${SERVICE}:b5161aa"
+          docker build --platform linux/amd64 --target "$SERVICE" \
+            --build-arg CI=true --build-arg VERSION=b5161aa --build-arg BUILD_TIMESTAMP="$build_time" \
+            --build-arg JITSU_BUILD_VERSION=b5161aa --build-arg JITSU_BUILD_DOCKER_TAG=happylogik-staging \
+            --build-arg JITSU_BUILD_COMMIT_SHA="$SOURCE_SHA" \
+            --label org.opencontainers.image.revision="$SOURCE_SHA" \
+            --label org.opencontainers.image.source=https://github.com/PromptShield21/jitsu \
+            -t "$image" -f "$BUILD_CONTEXT/all.Dockerfile" "$BUILD_CONTEXT"
+          mkdir -p "$RUNNER_TEMP/jitsu-image"
+          cd "$RUNNER_TEMP/jitsu-image"
+          docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image" > image.txt
+          docker image save "$image" | gzip -1 > "$SERVICE.tar.gz"
+          sha256sum "$SERVICE.tar.gz" > sha256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jitsu-${{ matrix.service }}-b5161aa
+          path: ${{ runner.temp }}/jitsu-image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
